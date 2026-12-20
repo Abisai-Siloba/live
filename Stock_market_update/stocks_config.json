@@ -1,0 +1,31 @@
+{
+  "timezone": "Africa/Nairobi",
+  "send_time": "16:30",
+  "send_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+  "recipients": [
+    "your-email@gmail.com"
+  ],
+  "email_subject": "Daily NSE & MMF Market Update",
+  "include_nse": true,
+  "nse_watchlist": [
+    "Safaricom",
+    "Equity",
+    "KCB",
+    "Co-Op",
+    "EABL",
+    "Absa",
+    "NCBA"
+  ],
+  "include_mmf": true,
+  "mmf_watchlist": [
+    "Cytonn",
+    "Etica",
+    "Old Mutual",
+    "CIC",
+    "Sanlam",
+    "Lofty",
+    "Madison"
+  ],
+  
+  "max_rows_if_empty": 10
+}
