@@ -8,6 +8,10 @@ on:
 jobs:
   send-update:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Stock_market_update
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,4 +40,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: market-update-error-log
-          path: market_update.log
+          path: Stock_market_update/market_update.log
+          if-no-files-found: warn
+          retention-days: 7

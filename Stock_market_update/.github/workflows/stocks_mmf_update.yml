@@ -41,3 +41,5 @@ jobs:
         with:
           name: market-update-error-log
           path: Stock_market_update/market_update.log
+          if-no-files-found: warn
+          retention-days: 7
