@@ -1,0 +1,17 @@
+2026-12-21 22:41:03,651 [INFO] Loading configuration from c:\Users\User\abisai-live\Stock_market_update\stocks_config.json
+2026-12-21 22:41:03,656 [INFO] Fetching NSE data from https://afx.kwayisi.org/nse/
+2026-12-21 22:41:07,253 [INFO] Fetched 8 NSE rows.
+2026-12-21 22:41:07,293 [INFO] Fetching MMF data from https://pesacalc.co.ke/best-money-market-funds-kenya
+2026-12-21 22:41:08,224 [INFO] Fetched 13 MMF rows.
+2026-12-21 22:41:08,282 [CRITICAL] Unhandled exception:
+Traceback (most recent call last):
+  File "c:\Users\User\abisai-live\Stock_market_update\stocks_mmf_update.py", line 250, in main
+    send_market_email(email_html, config)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "c:\Users\User\abisai-live\Stock_market_update\stocks_mmf_update.py", line 160, in send_market_email
+    sender = os.environ["EMAIL_SENDER"]
+             ~~~~~~~~~~^^^^^^^^^^^^^^^^
+  File "<frozen os>", line 709, in __getitem__
+KeyError: 'EMAIL_SENDER'
+
+2026-12-21 22:41:08,289 [ERROR] Cannot send error email: EMAIL_SENDER or EMAIL_APP_PASSWORD missing.
