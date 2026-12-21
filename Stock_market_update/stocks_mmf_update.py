@@ -283,3 +283,19 @@ def main() -> None:
             <p style="color: #6b7280; font-size: 13px; margin-top: 0;">Generated on {timestamp}</p>
             {"<br>".join(sections)}
           </body>
+        </html>
+        """
+        send_market_email(email_html, config)
+
+        if fetch_errors:
+            send_error_email("\n".join(fetch_errors), config)
+
+    except Exception:
+        tb = traceback.format_exc()
+        logging.critical("Unhandled exception:\n%s", tb)
+        send_error_email(tb, config)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
