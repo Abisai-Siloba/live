@@ -36,7 +36,7 @@ You can update the delivery schedule, email recipients, or tracked stocks/funds 
 | **`mmf_watchlist`** | Money Market Funds to track (leave as `[]` to show the top rows) | `["Cytonn", "Etica", "CIC", "Sanlam"]` |
 | **`max_rows_if_empty`** | Number of rows shown if a watchlist is left empty (`[]`) | `10` |
 
-> **Tip:** If GitHub underlines a line in red while editing `market_config.json`, check for a missing comma or quotation mark before saving.
+> **Tip:** If GitHub underlines a line in red while editing `stocks_config.json`, check for a missing comma or quotation mark before saving.
 
 ---
 

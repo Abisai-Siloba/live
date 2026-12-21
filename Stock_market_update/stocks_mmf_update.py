@@ -1,8 +1,11 @@
 import argparse
 import json
+import logging
 import os
 import smtplib
 import ssl
+import sys
+import traceback
 from datetime import datetime
 from email.message import EmailMessage
 from io import StringIO
@@ -11,7 +14,19 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 
-CONFIG_FILE = Path(__file__).parent / "market_config.json"
+BASE_DIR = Path(__file__).parent
+CONFIG_FILE = BASE_DIR / "stocks_config.json"
+LOG_FILE = BASE_DIR / "market_update.log"
+SMTP_HOST = "smtp.gmail.com"
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.FileHandler(LOG_FILE, encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ],
+)
 
 HEADERS = {
     "User-Agent": (
@@ -22,6 +37,7 @@ HEADERS = {
 
 
 def load_config() -> dict:
+    logging.info("Loading configuration from %s", CONFIG_FILE)
     with open(CONFIG_FILE, "r", encoding="utf-8") as f:
         return json.load(f)
 
@@ -32,7 +48,7 @@ def is_scheduled_window(config: dict) -> bool:
 
     today_name = now.strftime("%A")
     if today_name not in config.get("send_days", []):
-        print(f"Skipping: {today_name} is not in send_days.")
+        logging.info("Skipping: %s is not in send_days.", today_name)
         return False
 
     hour, minute = map(int, config["send_time"].split(":"))
@@ -42,14 +58,19 @@ def is_scheduled_window(config: dict) -> bool:
     if 0 <= diff_minutes < 15:
         return True
 
-    print(f"Skipping: Current time ({now.strftime('%H:%M')}) does not match send_time ({config['send_time']}).")
+    logging.info(
+        "Skipping: Current time (%s) does not match send_time (%s).",
+        now.strftime("%H:%M"),
+        config["send_time"],
+    )
     return False
 
 
-def fetch_nse_html(watchlist: list[str], limit: int) -> str:
+def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
     url = "https://africanfinancials.com"
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=20)
+        logging.info("Fetching NSE data from %s", url)
+        resp = requests.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
         tables = pd.read_html(StringIO(resp.text))
         df = pd.concat(tables, ignore_index=True)
@@ -61,15 +82,19 @@ def fetch_nse_html(watchlist: list[str], limit: int) -> str:
             df = df.head(limit)
 
         cols = [c for c in ["Company", "Price", "% Change", "Volume", "YTD %"] if c in df.columns]
-        return df[cols].to_html(index=False, border=1, justify="left")
+        logging.info("Fetched %d NSE rows.", len(df))
+        return df[cols].to_html(index=False, border=1, justify="left"), None
     except Exception as e:
-        return f"<p><em>Could not fetch NSE data today: {e}</em></p>"
+        err_msg = f"NSE fetch error: {e}"
+        logging.error(err_msg)
+        return f"<p><em>Could not fetch NSE data today: {e}</em></p>", err_msg
 
 
-def fetch_mmf_html(watchlist: list[str], limit: int) -> str:
+def fetch_mmf_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
     url = "https://tafitifinance.co.ke"
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=20)
+        logging.info("Fetching MMF data from %s", url)
+        resp = requests.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
         tables = pd.read_html(StringIO(resp.text))
         df = tables[0]
@@ -81,15 +106,26 @@ def fetch_mmf_html(watchlist: list[str], limit: int) -> str:
         else:
             df = df.head(limit)
 
-        return df.iloc[:, :5].to_html(index=False, border=1, justify="left")
+        logging.info("Fetched %d MMF rows.", len(df))
+        return df.iloc[:, :5].to_html(index=False, border=1, justify="left"), None
     except Exception as e:
-        return f"<p><em>Could not fetch MMF data today: {e}</em></p>"
+        err_msg = f"MMF fetch error: {e}"
+        logging.error(err_msg)
+        return f"<p><em>Could not fetch MMF data today: {e}</em></p>", err_msg
 
 
-def send_email(html_body: str, config: dict) -> None:
+def send_smtp_message(msg: EmailMessage) -> None:
     sender = os.environ["EMAIL_SENDER"]
     password = os.environ["EMAIL_APP_PASSWORD"]
-    recipients = config.get("recipients") or [os.environ.get("EMAIL_RECEIVER", sender)]
+    context = ssl.create_default_context()
+    with smtplib.SMTP_SSL(SMTP_HOST, 465, context=context) as server:
+        server.login(sender, password)
+        server.send_message(msg)
+
+
+def send_market_email(html_body: str, config: dict) -> None:
+    sender = os.environ["EMAIL_SENDER"]
+    recipients = config.get("recipients") or [sender]
 
     tz = ZoneInfo(config.get("timezone", "Africa/Nairobi"))
     today = datetime.now(tz).strftime("%d %b %Y")
@@ -102,48 +138,88 @@ def send_email(html_body: str, config: dict) -> None:
     msg.set_content("View this email in an HTML-compatible client to see today's market tables.")
     msg.add_alternative(html_body, subtype="html")
 
-    context = ssl.create_default_context()
-    with smtplib.SMTP_SSL("https://gmail.com", 465, context=context) as server:
-        server.login(sender, password)
-        server.send_message(msg)
+    send_smtp_message(msg)
+    logging.info("Market update email sent to %s", ", ".join(recipients))
+
+
+def send_error_email(error_summary: str, config: dict | None = None) -> None:
+    sender = os.environ.get("EMAIL_SENDER")
+    password = os.environ.get("EMAIL_APP_PASSWORD")
+    if not sender or not password:
+        logging.error("Cannot send error email: EMAIL_SENDER or EMAIL_APP_PASSWORD missing.")
+        return
+
+    alert_to = (config or {}).get("error_alert_email") or sender
+    log_contents = LOG_FILE.read_text(encoding="utf-8") if LOG_FILE.exists() else "No log file generated."
+
+    msg = EmailMessage()
+    msg["Subject"] = "ALERT: NSE & MMF Market Script Failed"
+    msg["From"] = sender
+    msg["To"] = alert_to
+    msg.set_content(
+        f"The market update script encountered an error:\n\n"
+        f"{error_summary}\n\n"
+        f"--- FULL EXECUTION LOG ---\n"
+        f"{log_contents}"
+    )
+
+    try:
+        send_smtp_message(msg)
+        logging.info("Failure alert email sent to %s", alert_to)
+    except Exception as smtp_err:
+        logging.error("Failed to send error alert email: %s", smtp_err)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--scheduled", action="store_true", help="Check schedule window before sending")
-    args = parser.parse_args()
+    config = None
+    try:
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--scheduled", action="store_true", help="Check schedule window before sending")
+        args = parser.parse_args()
 
-    config = load_config()
+        config = load_config()
 
-    if args.scheduled and not is_scheduled_window(config):
-        return
+        if args.scheduled and not is_scheduled_window(config):
+            return
 
-    sections = []
-    limit = config.get("max_rows_if_empty", 10)
+        sections = []
+        fetch_errors = []
+        limit = config.get("max_rows_if_empty", 10)
 
-    if config.get("include_nse", True):
-        nse_table = fetch_nse_html(config.get("nse_watchlist", []), limit)
-        sections.append(f"<h3>NSE Watchlist</h3>{nse_table}")
+        if config.get("include_nse", True):
+            nse_table, nse_err = fetch_nse_html(config.get("nse_watchlist", []), limit)
+            sections.append(f"<h3>NSE Watchlist</h3>{nse_table}")
+            if nse_err:
+                fetch_errors.append(nse_err)
 
-    if config.get("include_mmf", True):
-        mmf_table = fetch_mmf_html(config.get("mmf_watchlist", []), limit)
-        sections.append(f"<h3>Kenyan Money Market Funds</h3>{mmf_table}")
+        if config.get("include_mmf", True):
+            mmf_table, mmf_err = fetch_mmf_html(config.get("mmf_watchlist", []), limit)
+            sections.append(f"<h3>Kenyan Money Market Funds</h3>{mmf_table}")
+            if mmf_err:
+                fetch_errors.append(mmf_err)
 
-    if not sections:
-        print("Skipping: Both include_nse and include_mmf are set to false.")
-        return
+        if not sections:
+            logging.info("Skipping: Both include_nse and include_mmf are set to false.")
+            return
 
-    email_html = f"""
-    <html>
-      <body style="font-family: Arial, sans-serif; color: #222;">
-        <h2>{config.get("email_subject", "Daily NSE & MMF Market Update")}</h2>
-        {"<br>".join(sections)}
-      </body>
-    </html>
-    """
-    send_email(email_html, config)
-    print("Market update email sent successfully.")
+        email_html = f"""
+        <html>
+          <body style="font-family: Arial, sans-serif; color: #222;">
+            <h2>{config.get("email_subject", "Daily NSE & MMF Market Update")}</h2>
+            {"<br>".join(sections)}
+          </body>
+        </html>
+        """
+        send_market_email(email_html, config)
 
+        if fetch_errors:
+            send_error_email("\n".join(fetch_errors), config)
+
+    except Exception:
+        tb = traceback.format_exc()
+        logging.critical("Unhandled exception:\n%s", tb)
+        send_error_email(tb, config)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
