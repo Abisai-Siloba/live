@@ -63,3 +63,5 @@ If you are setting up this repository for the first time, configure Gmail creden
    * Click **New repository secret** and add:
      * **`EMAIL_SENDER`** — The Gmail address sending the updates.
      * **`EMAIL_APP_PASSWORD`** — The 16-character Google App Password.
+
+When running the script locally, set `EMAIL_SENDER` and `EMAIL_APP_PASSWORD` in your terminal environment first. GitHub Actions secrets are only available to workflow runs. Do not store or commit your app password in the repository.

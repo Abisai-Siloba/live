@@ -117,33 +117,33 @@ def style_html_table(df: pd.DataFrame) -> str:
 
 
 def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    url = "https://www.nse.co.ke/market-statistics/"
+    url = "https://afx.kwayisi.org/nse/"
     try:
         logging.info("Fetching NSE data from %s", url)
         resp = requests.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
-        tables = pd.read_html(StringIO(resp.text))
+        tables = pd.read_html(StringIO(resp.text), flavor="lxml")
 
         equity_tables = []
         for t in tables:
             t.columns = [str(c).strip() for c in t.columns]
-            if any(c.lower() == "company" for c in t.columns):
+            if {"Ticker", "Name", "Volume", "Price", "Change"}.issubset(t.columns):
                 equity_tables.append(t)
 
         if not equity_tables:
-            raise ValueError(f"Could not locate Company price table among {len(tables)} tables.")
+            headers = [list(map(str, table.columns)) for table in tables]
+            raise ValueError(f"Could not locate the NSE listed-securities table. Found headers: {headers}")
 
         df = pd.concat(equity_tables, ignore_index=True)
-        company_col = next(c for c in df.columns if c.lower() == "company")
 
         if watchlist:
             pattern = build_pattern(watchlist)
-            df = df[df[company_col].astype(str).str.contains(pattern, case=False, na=False)]
+            searchable = df["Ticker"].fillna("").astype(str) + " " + df["Name"].fillna("").astype(str)
+            df = df[searchable.str.contains(pattern, case=False, na=False)]
         else:
             df = df.head(limit)
 
-        preferred = [company_col, "Last Traded Price", "Change (%)", "Volume"]
-        cols = [c for c in preferred if c in df.columns] or list(df.columns[:4])
+        cols = ["Ticker", "Name", "Volume", "Price", "Change"]
         logging.info("Fetched %d NSE rows.", len(df))
         return style_html_table(df[cols].fillna("-")), None
     except Exception as e:
@@ -153,18 +153,30 @@ def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
 
 
 def fetch_mmf_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    url = "https://pesacalc.co.ke"
+    url = "https://pesacalc.co.ke/best-money-market-funds-kenya"
     try:
         logging.info("Fetching MMF data from %s", url)
         resp = requests.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
-        tables = pd.read_html(StringIO(resp.text))
+        tables = pd.read_html(StringIO(resp.text), flavor="lxml")
 
-        mmf_tables = [t for t in tables if "Fund" in t.columns]
-        df = pd.concat(mmf_tables, ignore_index=True) if mmf_tables else tables[0]
+        mmf_tables = []
+        for table in tables:
+            table.columns = [str(column).strip() for column in table.columns]
+            if "Fund" in table.columns:
+                mmf_tables.append(table)
 
+        if not mmf_tables:
+            headers = [list(map(str, table.columns)) for table in tables]
+            raise ValueError(f"Could not locate an MMF table with a Fund column. Found headers: {headers}")
+
+        kes_tables = [table for table in mmf_tables if "KES 100k earns" in table.columns]
+        if not kes_tables:
+            raise ValueError("The MMF page has no KES-denominated fund table.")
+
+        df = pd.concat(kes_tables, ignore_index=True)
         if watchlist:
-            pattern = "|".join(watchlist)
+            pattern = build_pattern(watchlist)
             mask = df["Fund"].astype(str).str.contains(pattern, case=False, na=False)
             if "Manager" in df.columns:
                 mask = mask | df["Manager"].astype(str).str.contains(pattern, case=False, na=False)
@@ -185,16 +197,34 @@ def fetch_mmf_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
 
 
 def send_smtp_message(msg: EmailMessage) -> None:
-    sender = os.environ["EMAIL_SENDER"]
-    password = os.environ["EMAIL_APP_PASSWORD"]
+    sender, password = require_email_credentials()
     context = ssl.create_default_context()
     with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=context) as server:
         server.login(sender, password)
         server.send_message(msg)
 
 
+def require_email_credentials() -> tuple[str, str]:
+    sender = os.environ.get("EMAIL_SENDER")
+    password = os.environ.get("EMAIL_APP_PASSWORD")
+    missing = [
+        name
+        for name, value in (
+            ("EMAIL_SENDER", sender),
+            ("EMAIL_APP_PASSWORD", password),
+        )
+        if not value
+    ]
+    if missing:
+        raise RuntimeError(
+            f"Missing required environment variable(s): {', '.join(missing)}. "
+            "Set them in your local environment or configure them as GitHub Actions secrets."
+        )
+    return sender, password
+
+
 def send_market_email(html_body: str, config: dict) -> None:
-    sender = os.environ["EMAIL_SENDER"]
+    sender, _ = require_email_credentials()
     recipients = config.get("recipients") or [sender]
 
     tz = ZoneInfo(config.get("timezone", "Africa/Nairobi"))
@@ -216,7 +246,9 @@ def send_error_email(error_summary: str, config: dict | None = None) -> None:
     sender = os.environ.get("EMAIL_SENDER")
     password = os.environ.get("EMAIL_APP_PASSWORD")
     if not sender or not password:
-        logging.error("Cannot send error email: EMAIL_SENDER or EMAIL_APP_PASSWORD missing.")
+        logging.warning(
+            "Skipping failure email: EMAIL_SENDER or EMAIL_APP_PASSWORD is not configured."
+        )
         return
 
     alert_to = (config or {}).get("error_alert_email") or sender
@@ -251,6 +283,16 @@ def main() -> None:
 
         if args.scheduled and not is_scheduled_window(config):
             return
+
+        if not config.get("include_nse", True) and not config.get("include_mmf", True):
+            logging.info("Skipping: Both include_nse and include_mmf are set to false.")
+            return
+
+        try:
+            require_email_credentials()
+        except RuntimeError as error:
+            logging.error("%s", error)
+            sys.exit(1)
 
         sections = []
         fetch_errors = []
