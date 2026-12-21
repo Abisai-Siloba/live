@@ -6,17 +6,17 @@ An automated tool that fetches daily Nairobi Securities Exchange (NSE) share pri
 
 ## Project Files
 
-* **`market_config.json`** — **The only file you need to edit.** Controls delivery time, days, recipients, and watchlists.
-* **`market_update.py`** — The Python script that fetches market data and sends the email.
+* **`stocks_config.json`** — **The only file you need to edit.** Controls delivery time, days, recipients, and watchlists.
+* **`stocks_mmf_update.py`** — The Python script that fetches market data and sends the email.
 * **`requirements.txt`** — Lists the Python libraries required by the script.
-* **`.github/workflows/market_update.yml`** — Runs the automation automatically in the cloud via GitHub Actions.
+* **`.github/workflows/stocks_mmf_update.yml`** — Runs the automation automatically in the cloud via GitHub Actions.
 
 ---
 
 ## How to Change Settings (No Coding Required)
 
 You can update the delivery schedule, email recipients, or tracked stocks/funds directly in your browser:
-1. Click on **`market_config.json`** in the file list above.
+1. Click on **`stocks_config.json`** in the file list above.
 2. Click the **Pencil icon** (Edit this file) in the top-right corner of the file viewer.
 3. Update any of the values listed in the table below (keep all quotation marks `""` and commas `,` intact).
 4. Click the green **Commit changes...** button to save.
