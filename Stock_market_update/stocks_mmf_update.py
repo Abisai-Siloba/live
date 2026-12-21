@@ -67,7 +67,7 @@ def is_scheduled_window(config: dict) -> bool:
 
 
 def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    url = "https://africanfinancials.com"
+    url = "https://africanfinancials.com/nairobi-securities-exchange-kenya-share-prices/"
     try:
         logging.info("Fetching NSE data from %s", url)
         resp = requests.get(url, headers=HEADERS, timeout=25)
@@ -91,7 +91,7 @@ def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
 
 
 def fetch_mmf_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    url = "https://tafitifinance.co.ke"
+    url = "https://tafitifinance.co.ke/money-markets"
     try:
         logging.info("Fetching MMF data from %s", url)
         resp = requests.get(url, headers=HEADERS, timeout=25)
