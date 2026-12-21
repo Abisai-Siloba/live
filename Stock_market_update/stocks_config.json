@@ -3,7 +3,7 @@
   "send_time": "16:30",
   "send_days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
   "recipients": [
-    "your-email@gmail.com"
+    "abisaiwillyright@gmail.com"
   ],
   "error_alert_email": "your-email@gmail.com",
   "email_subject": "Daily NSE & MMF Market Update",
