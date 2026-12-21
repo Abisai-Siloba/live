@@ -17,7 +17,6 @@ import requests
 BASE_DIR = Path(__file__).parent
 CONFIG_FILE = BASE_DIR / "stocks_config.json"
 LOG_FILE = BASE_DIR / "market_update.log"
-SMTP_HOST = "smtp.gmail.com"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -66,24 +65,50 @@ def is_scheduled_window(config: dict) -> bool:
     return False
 
 
+def style_html_table(df: pd.DataFrame) -> str:
+    if df.empty:
+        return "<p><em>No matching entries found for your watchlist today.</em></p>"
+
+    raw_html = df.to_html(index=False, border=0, justify="left")
+    return (
+        raw_html.replace(
+            '<table class="dataframe">',
+            '<table style="border-collapse: collapse; width: 100%; max-width: 720px; font-size: 14px;">',
+        )
+        .replace(
+            "<th>",
+            '<th style="background-color: #1f2937; color: #ffffff; text-align: left; padding: 8px 10px; border: 1px solid #d1d5db;">',
+        )
+        .replace(
+            "<td>",
+            '<td style="padding: 8px 10px; border: 1px solid #d1d5db;">',
+        )
+    )
+
+
 def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    url = "https://africanfinancials.com/nairobi-securities-exchange-kenya-share-prices/"
+    url = "https://afx.kwayisi.org/nse/"
     try:
         logging.info("Fetching NSE data from %s", url)
         resp = requests.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
         tables = pd.read_html(StringIO(resp.text))
-        df = pd.concat(tables, ignore_index=True)
+
+        df = next((t for t in tables if "Ticker" in t.columns and "Name" in t.columns), tables[-1])
 
         if watchlist:
             pattern = "|".join(watchlist)
-            df = df[df["Company"].astype(str).str.contains(pattern, case=False, na=False)]
+            mask = (
+                df["Ticker"].astype(str).str.contains(pattern, case=False, na=False)
+                | df["Name"].astype(str).str.contains(pattern, case=False, na=False)
+            )
+            df = df[mask]
         else:
             df = df.head(limit)
 
-        cols = [c for c in ["Company", "Price", "% Change", "Volume", "YTD %"] if c in df.columns]
+        cols = [c for c in ["Ticker", "Name", "Price", "Change", "Volume"] if c in df.columns]
         logging.info("Fetched %d NSE rows.", len(df))
-        return df[cols].to_html(index=False, border=1, justify="left"), None
+        return style_html_table(df[cols].fillna("-")), None
     except Exception as e:
         err_msg = f"NSE fetch error: {e}"
         logging.error(err_msg)
@@ -91,23 +116,31 @@ def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
 
 
 def fetch_mmf_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    url = "https://tafitifinance.co.ke/money-markets"
+    url = "https://pesacalc.co.ke/best-money-market-funds-kenya"
     try:
         logging.info("Fetching MMF data from %s", url)
         resp = requests.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
         tables = pd.read_html(StringIO(resp.text))
-        df = tables[0]
+
+        mmf_tables = [t for t in tables if "Fund" in t.columns]
+        df = pd.concat(mmf_tables, ignore_index=True) if mmf_tables else tables[0]
 
         if watchlist:
             pattern = "|".join(watchlist)
-            name_col = df.columns[1] if len(df.columns) > 1 else df.columns[0]
-            df = df[df[name_col].astype(str).str.contains(pattern, case=False, na=False)]
+            mask = df["Fund"].astype(str).str.contains(pattern, case=False, na=False)
+            if "Manager" in df.columns:
+                mask = mask | df["Manager"].astype(str).str.contains(pattern, case=False, na=False)
+            df = df[mask]
         else:
             df = df.head(limit)
 
+        cols = [
+            c for c in ["Fund", "Manager", "Gross yield", "Net (after 15% WHT)", "Minimum"]
+            if c in df.columns
+        ]
         logging.info("Fetched %d MMF rows.", len(df))
-        return df.iloc[:, :5].to_html(index=False, border=1, justify="left"), None
+        return style_html_table(df[cols].fillna("-")), None
     except Exception as e:
         err_msg = f"MMF fetch error: {e}"
         logging.error(err_msg)
@@ -118,7 +151,7 @@ def send_smtp_message(msg: EmailMessage) -> None:
     sender = os.environ["EMAIL_SENDER"]
     password = os.environ["EMAIL_APP_PASSWORD"]
     context = ssl.create_default_context()
-    with smtplib.SMTP_SSL(SMTP_HOST, 465, context=context) as server:
+    with smtplib.SMTP_SSL("https://gmail.com", 465, context=context) as server:
         server.login(sender, password)
         server.send_message(msg)
 
@@ -188,13 +221,13 @@ def main() -> None:
 
         if config.get("include_nse", True):
             nse_table, nse_err = fetch_nse_html(config.get("nse_watchlist", []), limit)
-            sections.append(f"<h3>NSE Watchlist</h3>{nse_table}")
+            sections.append(f"<h3 style='color: #111827;'>NSE Watchlist</h3>{nse_table}")
             if nse_err:
                 fetch_errors.append(nse_err)
 
         if config.get("include_mmf", True):
             mmf_table, mmf_err = fetch_mmf_html(config.get("mmf_watchlist", []), limit)
-            sections.append(f"<h3>Kenyan Money Market Funds</h3>{mmf_table}")
+            sections.append(f"<h3 style='color: #111827;'>Kenyan Money Market Funds</h3>{mmf_table}")
             if mmf_err:
                 fetch_errors.append(mmf_err)
 
@@ -202,10 +235,14 @@ def main() -> None:
             logging.info("Skipping: Both include_nse and include_mmf are set to false.")
             return
 
+        tz = ZoneInfo(config.get("timezone", "Africa/Nairobi"))
+        timestamp = datetime.now(tz).strftime("%d %b %Y, %I:%M %p EAT")
+
         email_html = f"""
         <html>
-          <body style="font-family: Arial, sans-serif; color: #222;">
-            <h2>{config.get("email_subject", "Daily NSE & MMF Market Update")}</h2>
+          <body style="font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;">
+            <h2 style="margin-bottom: 4px;">{config.get("email_subject", "Daily NSE & MMF Market Update")}</h2>
+            <p style="color: #6b7280; font-size: 13px; margin-top: 0;">Generated on {timestamp}</p>
             {"<br>".join(sections)}
           </body>
         </html>
