@@ -17,6 +17,8 @@ import requests
 BASE_DIR = Path(__file__).parent
 CONFIG_FILE = BASE_DIR / "stocks_config.json"
 LOG_FILE = BASE_DIR / "market_update.log"
+SMTP_HOST = ".".join(["smtp", "gmail", "com"])
+SMTP_PORT = 465
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,24 +36,23 @@ HEADERS = {
     )
 }
 
-# Maps company names in stocks_config.json to NSE tickers
 WATCHLIST_ALIASES = {
-    "safaricom": "scom|safaricom",
-    "equity": "eqty|equity",
+    "safaricom": "safaricom|scom",
+    "equity": "equity|eqty",
     "kcb": "kcb",
-    "co-op": "coop|co-op",
-    "coop": "coop|co-op",
+    "co-op": "co-op|co-operative|coop",
+    "coop": "co-op|co-operative|coop",
     "eabl": "eabl|east african breweries",
     "absa": "absa",
     "ncba": "ncba",
-    "stanbic": "sbic|stanbic",
-    "stanchart": "scbk|standard chartered",
-    "britam": "brit|britam",
+    "stanbic": "stanbic|sbic",
+    "stanchart": "standard chartered|scbk",
+    "britam": "britam|brit",
     "cic": "cic",
-    "sanlam": "slam|sanlam",
-    "kenya re": "knre|kenya re",
-    "kplc": "kplc|kenya power",
-    "kengen": "kegn|kengen",
+    "sanlam": "sanlam|slam",
+    "kenya re": "kenya re|knre",
+    "kplc": "kenya power|kplc",
+    "kengen": "kengen|kegn",
     "bat": "bat",
 }
 
@@ -116,62 +117,46 @@ def style_html_table(df: pd.DataFrame) -> str:
 
 
 def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    primary_url = "https://live.mystocks.co.ke/m/pricelist"
-    backup_url = "https://www.nse.co.ke/market-statistics/"
-
-    # 1. Primary: myStocks full NSE pricelist
+    url = "https://www.nse.co.ke/market-statistics/"
     try:
-        logging.info("Fetching NSE data from %s", primary_url)
-        resp = requests.get(primary_url, headers=HEADERS, timeout=20)
+        logging.info("Fetching NSE data from %s", url)
+        resp = requests.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
         tables = pd.read_html(StringIO(resp.text))
-        df = pd.concat(tables, ignore_index=True)
 
-        name_col = df.columns[0]
-        price_col = df.columns[1]
-        df = df[df[name_col].notna() & (df[name_col].astype(str) != df[price_col].astype(str))]
-        df = df.rename(columns={name_col: "Ticker"})
+        equity_tables = []
+        for t in tables:
+            t.columns = [str(c).strip() for c in t.columns]
+            if any(c.lower() == "company" for c in t.columns):
+                equity_tables.append(t)
+
+        if not equity_tables:
+            raise ValueError(f"Could not locate Company price table among {len(tables)} tables.")
+
+        df = pd.concat(equity_tables, ignore_index=True)
+        company_col = next(c for c in df.columns if c.lower() == "company")
 
         if watchlist:
             pattern = build_pattern(watchlist)
-            df = df[df["Ticker"].astype(str).str.contains(pattern, case=False, na=False)]
+            df = df[df[company_col].astype(str).str.contains(pattern, case=False, na=False)]
         else:
             df = df.head(limit)
 
-        cols = [c for c in ["Ticker", "Price", "Change", "Volume"] if c in df.columns]
-        logging.info("Fetched %d NSE rows from primary source.", len(df))
+        preferred = [company_col, "Last Traded Price", "Change (%)", "Volume"]
+        cols = [c for c in preferred if c in df.columns] or list(df.columns[:4])
+        logging.info("Fetched %d NSE rows.", len(df))
         return style_html_table(df[cols].fillna("-")), None
-    except Exception as primary_err:
-        logging.warning("Primary NSE source failed (%s). Trying backup...", primary_err)
-
-    # 2. Backup: Official NSE Market Statistics page
-    try:
-        logging.info("Fetching NSE data from backup %s", backup_url)
-        resp = requests.get(backup_url, headers=HEADERS, timeout=20)
-        resp.raise_for_status()
-        tables = pd.read_html(StringIO(resp.text))
-        df = next((t for t in tables if "Company" in t.columns and "Last Traded Price" in t.columns), tables[0])
-
-        if watchlist:
-            pattern = build_pattern(watchlist)
-            df = df[df["Company"].astype(str).str.contains(pattern, case=False, na=False)]
-        else:
-            df = df.head(limit)
-
-        cols = [c for c in ["Company", "Last Traded Price", "Change (%)", "Volume"] if c in df.columns]
-        logging.info("Fetched %d NSE rows from backup source.", len(df))
-        return style_html_table(df[cols].fillna("-")), None
-    except Exception as backup_err:
-        err_msg = f"NSE fetch error (both sources failed): {backup_err}"
+    except Exception as e:
+        err_msg = f"NSE fetch error: {e}"
         logging.error(err_msg)
-        return f"<p><em>Could not fetch NSE data today: {backup_err}</em></p>", err_msg
+        return f"<p><em>Could not fetch NSE data today: {e}</em></p>", err_msg
 
 
 def fetch_mmf_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    url = "https://pesacalc.co.ke/best-money-market-funds-kenya"
+    url = "https://pesacalc.co.ke"
     try:
         logging.info("Fetching MMF data from %s", url)
-        resp = requests.get(url, headers=HEADERS, timeout=20)
+        resp = requests.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
         tables = pd.read_html(StringIO(resp.text))
 
@@ -203,7 +188,7 @@ def send_smtp_message(msg: EmailMessage) -> None:
     sender = os.environ["EMAIL_SENDER"]
     password = os.environ["EMAIL_APP_PASSWORD"]
     context = ssl.create_default_context()
-    with smtplib.SMTP_SSL("https://gmail.com", 465, context=context) as server:
+    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=context) as server:
         server.login(sender, password)
         server.send_message(msg)
 
@@ -279,23 +264,22 @@ def main() -> None:
 
         if config.get("include_mmf", True):
             mmf_table, mmf_err = fetch_mmf_html(config.get("mmf_watchlist", []), limit)
-            sections.append(f"<h3 style='color: #111827;'>MMF Watchlist</h3>{mmf_table}")
+            sections.append(f"<h3 style='color: #111827;'>Kenyan Money Market Funds</h3>{mmf_table}")
             if mmf_err:
                 fetch_errors.append(mmf_err)
 
-        html_body = "".join(sections)
-        send_market_email(html_body, config)
+        if not sections:
+            logging.info("Skipping: Both include_nse and include_mmf are set to false.")
+            return
 
-        if fetch_errors:
-            logging.warning("Completed with fetch errors: %s", "; ".join(fetch_errors))
+        tz = ZoneInfo(config.get("timezone", "Africa/Nairobi"))
+        timestamp = datetime.now(tz).strftime("%d %b %Y, %I:%M %p EAT")
+        subject_heading = config.get("email_subject", "Daily NSE & MMF Market Update")
 
-    except Exception as error:
-        error_summary = traceback.format_exc()
-        logging.error("Market update script failed: %s", error_summary)
-        send_error_email(error_summary, config)
-    finally:
-        logging.info("Market update execution finished.")
-
-
-if __name__ == "__main__":
-    main()
+        email_html = f"""
+        <html>
+          <body style="font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;">
+            <h2 style="margin-bottom: 4px;">{subject_heading}</h2>
+            <p style="color: #6b7280; font-size: 13px; margin-top: 0;">Generated on {timestamp}</p>
+            {"<br>".join(sections)}
+          </body>
