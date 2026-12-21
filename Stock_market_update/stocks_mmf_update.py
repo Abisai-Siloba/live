@@ -34,16 +34,25 @@ HEADERS = {
     )
 }
 
-# Maps common watchlist terms to official NSE names/tickers
+# Maps company names in stocks_config.json to NSE tickers
 WATCHLIST_ALIASES = {
-    "eabl": "eabl|east african breweries",
-    "co-op": "co-op|co-operative",
-    "coop": "co-op|co-operative",
-    "safaricom": "safaricom|scom",
-    "equity": "equity|eqty",
+    "safaricom": "scom|safaricom",
+    "equity": "eqty|equity",
     "kcb": "kcb",
+    "co-op": "coop|co-op",
+    "coop": "coop|co-op",
+    "eabl": "eabl|east african breweries",
     "absa": "absa",
     "ncba": "ncba",
+    "stanbic": "sbic|stanbic",
+    "stanchart": "scbk|standard chartered",
+    "britam": "brit|britam",
+    "cic": "cic",
+    "sanlam": "slam|sanlam",
+    "kenya re": "knre|kenya re",
+    "kplc": "kplc|kenya power",
+    "kengen": "kegn|kengen",
+    "bat": "bat",
 }
 
 
@@ -107,13 +116,38 @@ def style_html_table(df: pd.DataFrame) -> str:
 
 
 def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    primary_url = "https://nse.co.ke"
-    backup_url = "https://mystocks.co.ke"
+    primary_url = "https://live.mystocks.co.ke/m/pricelist"
+    backup_url = "https://www.nse.co.ke/market-statistics/"
 
-    # 1. Try official NSE Market Statistics page
+    # 1. Primary: myStocks full NSE pricelist
     try:
         logging.info("Fetching NSE data from %s", primary_url)
-        resp = requests.get(primary_url, headers=HEADERS, timeout=15)
+        resp = requests.get(primary_url, headers=HEADERS, timeout=20)
+        resp.raise_for_status()
+        tables = pd.read_html(StringIO(resp.text))
+        df = pd.concat(tables, ignore_index=True)
+
+        name_col = df.columns[0]
+        price_col = df.columns[1]
+        df = df[df[name_col].notna() & (df[name_col].astype(str) != df[price_col].astype(str))]
+        df = df.rename(columns={name_col: "Ticker"})
+
+        if watchlist:
+            pattern = build_pattern(watchlist)
+            df = df[df["Ticker"].astype(str).str.contains(pattern, case=False, na=False)]
+        else:
+            df = df.head(limit)
+
+        cols = [c for c in ["Ticker", "Price", "Change", "Volume"] if c in df.columns]
+        logging.info("Fetched %d NSE rows from primary source.", len(df))
+        return style_html_table(df[cols].fillna("-")), None
+    except Exception as primary_err:
+        logging.warning("Primary NSE source failed (%s). Trying backup...", primary_err)
+
+    # 2. Backup: Official NSE Market Statistics page
+    try:
+        logging.info("Fetching NSE data from backup %s", backup_url)
+        resp = requests.get(backup_url, headers=HEADERS, timeout=20)
         resp.raise_for_status()
         tables = pd.read_html(StringIO(resp.text))
         df = next((t for t in tables if "Company" in t.columns and "Last Traded Price" in t.columns), tables[0])
@@ -125,30 +159,8 @@ def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
             df = df.head(limit)
 
         cols = [c for c in ["Company", "Last Traded Price", "Change (%)", "Volume"] if c in df.columns]
-        logging.info("Fetched %d NSE rows from primary source.", len(df))
-        return style_html_table(df[cols].fillna("-")), None
-    except Exception as primary_err:
-        logging.warning("Primary NSE source failed (%s). Trying backup...", primary_err)
-
-    # 2. Fallback to myStocks mobile pricelist
-    try:
-        logging.info("Fetching NSE data from backup %s", backup_url)
-        resp = requests.get(backup_url, headers=HEADERS, timeout=15)
-        resp.raise_for_status()
-        tables = pd.read_html(StringIO(resp.text))
-        df = pd.concat(tables, ignore_index=True)
-
-        name_col = df.columns[0]
-        df = df[df[name_col].notna() & (df[name_col].astype(str) != df.iloc[:, 1].astype(str))]
-
-        if watchlist:
-            pattern = build_pattern(watchlist)
-            df = df[df[name_col].astype(str).str.contains(pattern, case=False, na=False)]
-        else:
-            df = df.head(limit)
-
         logging.info("Fetched %d NSE rows from backup source.", len(df))
-        return style_html_table(df.iloc[:, :4].fillna("-")), None
+        return style_html_table(df[cols].fillna("-")), None
     except Exception as backup_err:
         err_msg = f"NSE fetch error (both sources failed): {backup_err}"
         logging.error(err_msg)
@@ -156,7 +168,7 @@ def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
 
 
 def fetch_mmf_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
-    url = "https://pesacalc.co.ke"
+    url = "https://pesacalc.co.ke/best-money-market-funds-kenya"
     try:
         logging.info("Fetching MMF data from %s", url)
         resp = requests.get(url, headers=HEADERS, timeout=20)
@@ -267,14 +279,23 @@ def main() -> None:
 
         if config.get("include_mmf", True):
             mmf_table, mmf_err = fetch_mmf_html(config.get("mmf_watchlist", []), limit)
-            sections.append(f"<h3 style='color: #111827;'>Kenyan Money Market Funds</h3>{mmf_table}")
+            sections.append(f"<h3 style='color: #111827;'>MMF Watchlist</h3>{mmf_table}")
             if mmf_err:
                 fetch_errors.append(mmf_err)
 
-        if not sections:
-            logging.info("Skipping: Both include_nse and include_mmf are set to false.")
-            return
+        html_body = "".join(sections)
+        send_market_email(html_body, config)
 
-        tz = ZoneInfo(config.get("timezone", "Africa/Nairobi"))
-        timestamp = datetime.now(tz).strftime("%d %b %Y, %I:%M %p EAT")
+        if fetch_errors:
+            logging.warning("Completed with fetch errors: %s", "; ".join(fetch_errors))
 
+    except Exception as error:
+        error_summary = traceback.format_exc()
+        logging.error("Market update script failed: %s", error_summary)
+        send_error_email(error_summary, config)
+    finally:
+        logging.info("Market update execution finished.")
+
+
+if __name__ == "__main__":
+    main()
