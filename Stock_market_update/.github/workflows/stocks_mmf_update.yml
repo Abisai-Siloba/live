@@ -1,6 +1,5 @@
 name: Daily NSE & MMF Email Update
 
-
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -27,7 +26,14 @@ jobs:
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            python market_update.py --scheduled
+            python stocks_mmf_update.py --scheduled
           else
-            python market_update.py
+            python stocks_mmf_update.py
           fi
+
+      - name: Upload log file on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market-update-error-log
+          path: market_update.log
