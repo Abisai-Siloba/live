@@ -11,11 +11,15 @@
   "nse_watchlist": [
     "Safaricom",
     "Equity",
-    "KCB",
-    "Co-Op",
+    "KCB",  
     "EABL",
     "Absa",
-    "NCBA"
+    "NCBA",
+    "BRITAM",
+    "CIC",
+    "KPC",
+    "SCBK",
+    "SANLAM"
   ],
   "include_mmf": true,
   "mmf_watchlist": [
@@ -25,7 +29,10 @@
     "CIC",
     "Sanlam",
     "Lofty",
-    "Madison"
+    "Madison",
+    "KCB",
+    "Ziidi",
+    "NCBA"
   ],
   "max_rows_if_empty": 10
 }
