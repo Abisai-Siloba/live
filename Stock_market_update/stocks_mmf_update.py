@@ -13,6 +13,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 BASE_DIR = Path(__file__).parent
 CONFIG_FILE = BASE_DIR / "stocks_config.json"
@@ -120,7 +122,18 @@ def fetch_nse_html(watchlist: list[str], limit: int) -> tuple[str, str | None]:
     url = "https://afx.kwayisi.org/nse/"
     try:
         logging.info("Fetching NSE data from %s", url)
-        resp = requests.get(url, headers=HEADERS, timeout=25)
+        retry = Retry(
+            total=3,
+            connect=3,
+            read=2,
+            status=2,
+            backoff_factor=0.5,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET"}),
+        )
+        with requests.Session() as session:
+            session.mount("https://", HTTPAdapter(max_retries=retry))
+            resp = session.get(url, headers=HEADERS, timeout=25)
         resp.raise_for_status()
         tables = pd.read_html(StringIO(resp.text), flavor="lxml")
 
