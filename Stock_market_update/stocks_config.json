@@ -7,7 +7,7 @@
   ],
   "error_alert_email": "james.barasa1900@gmail.com",
   "email_subject": "Daily NSE & MMF Market Update",
-  "include_nse": true,
+  "include_nse": false,
   "nse_watchlist": [
     "Safaricom",
     "Equity",
