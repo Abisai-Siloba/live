@@ -1,0 +1,29 @@
+name: Send SMS
+
+on:
+  schedule:
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  send-sms:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Schedule messages for the configured EAT date
+        env:
+          CONTACTS_JSON: ${{ secrets.CONTACTS_JSON }}
+          TEXTSMS_API_KEY: ${{ secrets.TEXTSMS_API_KEY }}
+          TEXTSMS_PARTNER_ID: ${{ secrets.TEXTSMS_PARTNER_ID }}
+          TEXTSMS_SHORTCODE: ${{ secrets.TEXTSMS_SHORTCODE }}
+        run: python sms_automation/sms.py

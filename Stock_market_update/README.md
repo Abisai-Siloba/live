@@ -9,7 +9,7 @@ An automated tool that fetches daily Nairobi Securities Exchange (NSE) share pri
 * **`stocks_config.json`** — **The only file you need to edit.** Controls delivery time, days, recipients, and watchlists.
 * **`stocks_mmf_update.py`** — The Python script that fetches market data and sends the email.
 * **`requirements.txt`** — Lists the Python libraries required by the script.
-* **`.github/workflows/stocks_mmf_update.yml`** — Runs the automation automatically in the cloud via GitHub Actions.
+* **`.github/workflows/stocks_mmf_update.yml`** — The repository-level entry point that runs this folder's automation in GitHub Actions.
 
 ---
 

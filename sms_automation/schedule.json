@@ -1,0 +1,32 @@
+[
+  {
+    "frequency": "monthly",
+    "day_of_month": 1,
+    "time": "09:00",
+    "message": "REPLACE: enter your message here."
+  },
+  {
+    "frequency": "monthly",
+    "day_of_month": 20,
+    "time": "09:00",
+    "message": "REPLACE: enter your message here."
+  },
+  {
+    "frequency": "monthly",
+    "day_of_month": 15,
+    "time": "09:00",
+    "message": "REPLACE: enter your message here."
+  },
+  {
+    "frequency": "weekly",
+    "weekday": "monday",
+    "time": "09:00",
+    "message": "REPLACE: enter your message here."
+  },
+  {
+    "frequency": "one_time",
+    "date": "2023-10-01",
+    "time": "09:00",
+    "message": "REPLACE: enter your message here."
+  }
+]
